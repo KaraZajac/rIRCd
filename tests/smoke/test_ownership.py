@@ -672,6 +672,48 @@ check("while the owner is an operator whenever they return",
 passerby.close()
 back2.close()
 
+section("how many channels one account may own")
+
+# Creating a channel while logged in registers it, and a registration is a row
+# that outlives the visit. Nothing else bounds how many one account may make:
+# joining and leaving in a loop is hundreds an hour through the ordinary flood
+# allowance, and they stay until [expiry] takes them — which an operator may
+# never have turned on.
+LIMIT = 12   # what tests/smoke/run.sh sets
+greedy = f"grd{RUN}"
+make_account(greedy)
+# From the bulk class: this makes three dozen channels in a row, which is more
+# than an ordinary client's flood allowance, and a client told to slow down
+# would look exactly like one that had hit the limit.
+hoarder = connect_negotiating(f"{greedy}_h", caps=["sasl"], source="127.0.0.8")
+hoarder.sasl_plain(greedy, PW)
+hoarder.send("CAP END")
+hoarder.wait_for(" 001 ", seconds=10)
+mark = hoarder.mark()
+made = []
+for i in range(LIMIT + 6):
+    name = f"#hoard{RUN}x{i}"
+    made.append(name)
+    hoarder.send(f"JOIN {name}")
+    hoarder.send(f"PART {name}")
+hoarder.read(5.0)
+told = [l for l in hoarder.since(mark) if "is all it may" in l]
+check("past the limit, an account stops being written down as the owner",
+      bool(told), hoarder.since(mark)[-2:])
+check("and is told which channels those were, and how to make room",
+      bool(told) and "CHANDROP" in told[0], told[:1])
+
+# The room is still theirs to run — only the register is closed.
+last = made[-1]
+mark = hoarder.mark()
+hoarder.join(last)
+hoarder.read(1.5)
+check("but they still get @ in a channel they just made",
+      bool(hoarder.find(" 353 ", f"@{greedy}_h", lines=hoarder.since(mark)))
+      or bool(hoarder.find(" 353 ", f"^{greedy}_h", lines=hoarder.since(mark))),
+      hoarder.since(mark)[-3:])
+hoarder.close()
+
 section("giving a channel up takes the prefix with it")
 
 # `^` comes from the registration. A channel given up belongs to nobody, so

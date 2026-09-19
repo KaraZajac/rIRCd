@@ -1243,25 +1243,33 @@ section("a secret channel is not there as far as a stranger is concerned")
 # is the whole of what +s was meant to hide.
 SEC = f"#sec{SUF}"
 ABSENT = f"#gone{SUF}"
-keeper = Client(f"kp{SUF}")
+keeper = Client(f"kp{SUF}", caps=["draft/metadata-2", "message-tags", "batch"])
 keeper.join(SEC)
 keeper.send(f"MODE {SEC} +s")
 keeper.send(f"MODE {SEC} +b nobody{SUF}!*@*")
+keeper.send(f"METADATA {SEC} SET url :https://secret.example")
 keeper.read(1.5)
 
-stranger = Client(f"sg{SUF}")
+# From the bulk class: this section asks the same question a dozen ways twice
+# over, which is more than an ordinary client's flood allowance, and a client
+# told to slow down is not an answer about secrecy.
+stranger = Client(f"sg{SUF}", caps=["draft/metadata-2", "message-tags", "batch"],
+                  source="127.0.0.8")
 def answer_for(chan, line):
     m = stranger.mark()
     stranger.send(line.format(chan))
     stranger.wait_for(" 401 ", " 403 ", " 404 ", " 480 ", " 331 ", " 332 ", " 366 ",
-                      " 315 ", " 368 ", " 442 ", " FAIL ", seconds=4)
+                      " 315 ", " 368 ", " 442 ", " 761 ", " 762 ", " FAIL ", seconds=4)
     got = [l.split(" ", 1)[1] for l in stranger.since(m)]
     return got[0].replace(chan, "<chan>") if got else "(silence)"
 
 for what, line in (("PRIVMSG", "PRIVMSG {} :probe"), ("NOTICE", "NOTICE {} :probe"),
                    ("KNOCK", "KNOCK {}"), ("TAGMSG", "@+draft/typing=active TAGMSG {}"),
                    ("TOPIC", "TOPIC {}"), ("NAMES", "NAMES {}"), ("WHO", "WHO {}"),
-                   ("MODE +b", "MODE {} b"), ("CHANACCESS", "CHANACCESS {}")):
+                   ("MODE +b", "MODE {} b"), ("CHANACCESS", "CHANACCESS {}"),
+                   ("METADATA GET", "METADATA {} GET url"),
+                   ("METADATA LIST", "METADATA {} LIST"),
+                   ("METADATA SET", "METADATA {} SET url :x")):
     secret, absent = answer_for(SEC, line), answer_for(ABSENT, line)
     check(f"{what} answers the same for a secret channel as for one that is not there",
           secret == absent, (secret, absent))

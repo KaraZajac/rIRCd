@@ -256,6 +256,9 @@ database = "rircdb"
 
 [limits]
 max_channels_per_client = 50
+# Small on purpose: the suite checks that an account stops owning channels at
+# the limit, and the edge should be reachable in a test rather than in an hour.
+max_channels_per_account = 12
 # Every suite connects from 127.0.0.1, so the per-address limit is off here.
 # It defaults to 16 and is exercised by the unit tests instead.
 max_connections_per_ip = 0

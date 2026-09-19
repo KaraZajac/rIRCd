@@ -113,6 +113,37 @@ fn is_channel(t: &str) -> bool {
     t.starts_with('#') || t.starts_with('&')
 }
 
+/// Whether this target is there *as far as this client is concerned*.
+///
+/// A channel that keeps itself to itself is not there to somebody outside it,
+/// and saying "you are not in it" says there is an it. Every other way of
+/// asking already answers a stranger the way a channel that does not exist
+/// answers; this one said which of the two it was.
+async fn target_exists_for(
+    target: &str,
+    client_id: &str,
+    state: &Arc<RwLock<ServerState>>,
+    channels: &Arc<RwLock<ChannelStore>>,
+) -> bool {
+    if !target_exists(target, state, channels).await {
+        return false;
+    }
+    if !is_channel(target) {
+        return true;
+    }
+    let key = canonical_channel_key(target);
+    let store = channels.read().await;
+    let Some(entry) = store.channels.get(&key) else {
+        return false;
+    };
+    let ch = entry.read().await;
+    if !(ch.modes.secret || ch.modes.private) {
+        return true;
+    }
+    let who = state.read().await.user_id(client_id);
+    ch.members.contains_key(&who)
+}
+
 async fn target_exists(
     target: &str,
     state: &Arc<RwLock<ServerState>>,
@@ -549,7 +580,7 @@ pub async fn handle_metadata(
                 return Ok(());
             }
 
-            if !target_exists(&target, &state, &channels).await {
+            if !target_exists_for(&target, client_id, &state, &channels).await {
                 reply_to_client(
                     &senders,
                     client_id,
@@ -701,7 +732,7 @@ pub async fn handle_metadata(
 
         // ── LIST ──────────────────────────────────────────────────────────────
         "LIST" => {
-            if !target_exists(&target, &state, &channels).await {
+            if !target_exists_for(&target, client_id, &state, &channels).await {
                 reply_to_client(
                     &senders,
                     client_id,
@@ -1335,7 +1366,7 @@ pub async fn handle_metadata(
 
         // ── SYNC ──────────────────────────────────────────────────────────────
         "SYNC" => {
-            if !target_exists(&target, &state, &channels).await {
+            if !target_exists_for(&target, client_id, &state, &channels).await {
                 reply_to_client(
                     &senders,
                     client_id,

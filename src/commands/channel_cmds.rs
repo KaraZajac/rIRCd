@@ -157,6 +157,23 @@ async fn handle_join_inner(
     // the moment the channel was made. One JOIN can name several channels, and
     // founding one of them says nothing about the others.
     let mut new_founders: Vec<(String, String, i64)> = Vec::new();
+    // Channels this JOIN made that the account is not written down as owning,
+    // because it already owns as many as it may.
+    let mut unowned: Vec<String> = Vec::new();
+    // How many this account already has. Counted once, before any channel is
+    // locked, and kept up to date as this JOIN founds more — so naming fifty
+    // channels in one command cannot walk past the limit fifty times.
+    let mut already_founded: usize = 0;
+    if let Some(ref acct) = account {
+        if cfg.limits.max_channels_per_account > 0 {
+            let store = channels.read().await;
+            for entry in store.channels.values() {
+                if entry.read().await.founder.eq_ignore_ascii_case(acct) {
+                    already_founded += 1;
+                }
+            }
+        }
+    }
 
     // JOIN 0: part all channels the client is currently in
     if ch_names.trim() == "0" {
@@ -552,12 +569,27 @@ async fn handle_join_inner(
         let (persisted_op, persisted_voice) = ch.persisted_modes_for(account.as_deref());
         // Whoever creates a channel while logged in becomes its founder, and is
         // opped whenever they return.
+        //
+        // Up to a point. A registration is a row that outlives the visit, and
+        // nothing else bounds how many of them one account may make: joining
+        // and leaving in a loop makes hundreds an hour through the ordinary
+        // flood allowance, and they stay until `[expiry]` takes them, which an
+        // operator may never have turned on. Past the limit the channel is
+        // still made and they still get `@` in it — it is simply not written
+        // down as theirs, and they are told which it is.
         if is_first && ch.founder.is_empty() {
             if let Some(ref acct) = account {
-                ch.founder = acct.clone();
-                new_founders.push((ch_key.clone(), acct.clone(), ch.created_at));
-                if !ch.persisted_operators.iter().any(|o| o == acct) {
-                    ch.persisted_operators.push(acct.clone());
+                let room_to_own = cfg.limits.max_channels_per_account == 0
+                    || already_founded < cfg.limits.max_channels_per_account;
+                if room_to_own {
+                    ch.founder = acct.clone();
+                    already_founded += 1;
+                    new_founders.push((ch_key.clone(), acct.clone(), ch.created_at));
+                    if !ch.persisted_operators.iter().any(|o| o == acct) {
+                        ch.persisted_operators.push(acct.clone());
+                    }
+                } else {
+                    unowned.push(ch_name.to_string());
                 }
             }
         }
@@ -866,6 +898,34 @@ async fn handle_join_inner(
                 crate::persist::record_account_channel(pool, account, ch_key).await;
             }
         }
+    }
+    // Somebody who has made as many channels as their account may own is told
+    // so, once, naming the channels it applied to. A room that is theirs in
+    // every way except the register is a confusing thing to be given silently.
+    if !unowned.is_empty() {
+        let nick = match state_arc.read().await.clients.get(client_id) {
+            Some(c) => c.read().await.nick_or_id().to_string(),
+            None => "*".to_string(),
+        };
+        reply_to_client(
+            &senders,
+            client_id,
+            Message::new(
+                "NOTICE",
+                vec![
+                    nick,
+                    format!(
+                        "Your account already holds {} channel(s), which is all it may, so {} {} not registered to you.                          Give one up with CHANDROP to make room.",
+                        cfg.limits.max_channels_per_account,
+                        unowned.join(", "),
+                        if unowned.len() == 1 { "is" } else { "are" },
+                    ),
+                ],
+            )
+            .with_prefix(&cfg.server.name),
+            label,
+        )
+        .await;
     }
     for (ch_key, founder, created_at) in &new_founders {
         if let Some(ref pool) = cfg.db {
@@ -3185,12 +3245,6 @@ pub async fn handle_topic(
     let mut ch_store = channels.write().await;
     if let Some(ch) = ch_store.channels.get_mut(&ch_key) {
         let mut ch = ch.write().await;
-        let is_op = ch
-            .members
-            .get(&state.user_id(client_id))
-            .map(|m| m.modes.is_op())
-            .unwrap_or(false);
-
         if new_topic.is_none() {
             // A channel that hides itself hides its topic. Answering with the
             // topic — or with "no topic is set" — to somebody outside a +s

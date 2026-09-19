@@ -819,6 +819,19 @@ pub struct TlsConfig {
 pub struct LimitsConfig {
     #[serde(default = "default_max_channels")]
     pub max_channels_per_client: usize,
+    /// How many channels one account may have registered to it at once.
+    ///
+    /// Creating a channel while logged in registers it, and a registration is
+    /// a row that outlives the visit. Nothing else bounds how many of those one
+    /// account may make: joining and leaving in a loop is a few hundred an hour
+    /// through the ordinary flood allowance, and they stay until `[expiry]`
+    /// takes them, which an operator may never have turned on.
+    ///
+    /// Past this many, a channel is still made and the person still gets `@` in
+    /// it — it simply is not written down as theirs, and they are told why.
+    /// 0 for no limit.
+    #[serde(default = "default_max_channels_per_account")]
+    pub max_channels_per_account: usize,
     /// Connections allowed from one address at a time; 0 for no limit.
     #[serde(default = "default_max_per_ip")]
     pub max_connections_per_ip: usize,
@@ -907,6 +920,10 @@ fn default_max_uploads_per_hour() -> usize {
 fn default_max_channels() -> usize {
     50
 }
+
+fn default_max_channels_per_account() -> usize {
+    30
+}
 fn default_max_per_ip() -> usize {
     16
 }
@@ -956,6 +973,7 @@ impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
             max_channels_per_client: default_max_channels(),
+            max_channels_per_account: default_max_channels_per_account(),
             max_targets: default_max_targets(),
             max_connections_per_ip: default_max_per_ip(),
             max_clients: default_max_clients(),
