@@ -1428,6 +1428,10 @@ See [tests/smoke/README.md](tests/smoke/README.md) and
 
 ---
 
+## Community
+
+Questions and ideas are welcome in this project's thread in [The Abyss](https://discord.gg/TGh8Ww2acj), my Discord server for cybersecurity, geopolitics, elections and privacy.
+
 ## License
 
 BSD 3-Clause. See [LICENSE](LICENSE).
